@@ -111,6 +111,8 @@ export function clearForRebuild(Y, kind) {
       g.att = null; g.list = null; g.date = null;
       if (!g.rn || !g.rn.length) delete Y.sg[k]; // nothing left from the tests either
     }
+  } else if (kind === 'teachers') {
+    Y.tf = {}; Y.tfp = {};
   }
 }
 export function addStudents(state, records, opts = {}) {

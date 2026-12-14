@@ -115,8 +115,23 @@ export async function runDueNews(env) {
   return out.filter(Boolean);
 }
 
+// ---- the field-work switch: scheduled posts wait while on hold ----
+const aud = (i) => (i.to === 'all' ? 'Everyone' : i.to === 'coordinators' ? 'RCs and ARCs' : i.to === 'volunteers' ? 'Test admins' : 'HQ') + (i.regions?.length ? ' in ' + i.regions.join(', ') : '');
+const asHeld = (i) => ({ id: 'news:' + i.id, kind: 'News post', title: i.title, due_at: i.publish_at, to: aud(i) });
+export async function waitingNews(env) { return (await load(env)).items.filter((i) => i.status === 'scheduled' && i.publish_at).map(asHeld); }
+export async function heldNews(env, now = Date.now()) { return (await waitingNews(env)).filter((i) => Date.parse(i.due_at) <= now); }
+export async function settleNews(env, decisions, who) {
+  const out = [];
+  for (const h of await heldNews(env)) {
+    const id = h.id.slice(5);
+    if (decisions[h.id] === 'send') { const r = await publish(env, id, who.name || 'HQ'); out.push({ id: h.id, sent: Boolean(r.ok) }); }
+    else if (decisions[h.id] === 'drop') { const d = await load(env); const it = d.items.find((x) => x.id === id); if (it) { it.status = 'draft'; it.publish_at = null; await save(env, d); } out.push({ id: h.id, dropped: true }); } // kept as a draft, not deleted
+  }
+  return out;
+}
+
 // Milestones: each region and the whole program reach 25, 50, 75 and 100% of schools complete
-export async function checkMilestones(env) {
+export async function checkMilestones(env, { quiet = false } = {}) {
   const today = eatToday(); const sum = await kv(env).get('v2:sum:2026');
   if (!sum || !sum.regions) return null;
   const d = await load(env); const marks = (d.marks ||= {}); const first = !d.marks_init; d.marks_init = true;
@@ -125,7 +140,7 @@ export async function checkMilestones(env) {
   const add = (key, pct, make) => {
     for (const t of hit(pct)) {
       const k = key + ':' + t; if (marks[k]) continue; marks[k] = new Date().toISOString();
-      if (today < FIELD_START || first) continue; // never announce rehearsal or pre-field numbers
+      if (today < FIELD_START || first || quiet) continue; // never announce rehearsal or pre-field numbers
       made.push(make(t));
     }
   };

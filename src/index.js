@@ -29,6 +29,7 @@ import { computeBridge, buildUpdate, saveSnapshot, listSnapshots, getMilestones,
 import { sendDm, dmInbox, dmAck, dmSent, askCreate, askList, askAct, askCounts, askVisible, notesList, notesAct } from './talk.js';
 import { layoutsFor, saveLayout } from './layouts.js';
 const GUEST_REPORTS = ['region_progress']; // aggregate only: no names, no school results
+import { fieldState, holdGate, fieldView, holdNeeds, NEEDS_BODY, SWITCH_HOLDERS, switchOff, switchOn, openItems, heldMessages, koboAnswers, pullStep, pullOnce, rereading, stillResuming } from './field.js';
 import { listGuests, guestAction, touchGuest } from './guests.js';
 import { reminderFor } from './bridge.js';
 import { recordUsage, recordApi, usageReport, usageExplore } from './usage.js';
@@ -234,7 +235,8 @@ export default {
       if (path === '/api/public') {
         const { years, sum, year, rehearsal } = await loadSummary(env, url.searchParams.get('year'));
         if (!sum) return json({ status: 'waiting', years });
-        return json({ status: 'ok', year, years, rehearsal, as_of: sum.as_of, ...publicView(sum) });
+        const fs = await fieldState(env);
+        return json({ status: 'ok', year, years, rehearsal, as_of: sum.as_of, ...(fs.on === false ? { on_hold: { data_as_of: fs.data_as_of || null } } : {}), ...publicView(sum) });
       }
 
       if (path === '/api/push/config') return json({ public_key: env.VAPID_PUBLIC || null, ready: pushReady(env) });
@@ -253,13 +255,35 @@ export default {
       if (!who) return err('Sign in with your access code', 401);
       if (who.role === 'guest') { // guests see public-facing pages only and change nothing
         if (!who.viewAs) ctx?.waitUntil?.(touchGuest(env, who.id).catch(() => {}));
-        const okPath = path === '/api/login' || path === '/api/public' || path === '/api/layouts' || path.startsWith('/api/guest/') || (path === '/api/usage' && method === 'POST');
+        const okPath = path === '/api/login' || path === '/api/public' || path === '/api/field' || path === '/api/layouts' || path.startsWith('/api/guest/') || (path === '/api/usage' && method === 'POST');
         if (!okPath || (method !== 'GET' && path !== '/api/usage')) return err('This page is not part of your guest access', 403);
         if (path === '/api/public') { /* falls through to the shared public handler below */ }
       }
       { const gate = levelGate(who, method, path); if (gate) return err(gate, 403); }
       if (path.startsWith('/api/') && who.role === 'hq' && /claude|assistant/i.test(who.name || '') && path !== '/api/usage') ctx?.waitUntil?.(recordApi(env, who).catch(() => {})); // tools and AI assistants are tracked too
       if (who.viewAs && method !== 'GET') return err('You are previewing as ' + who.name + '. Previews are read-only, so nothing was changed.', 403);
+      // field work on hold: the server decides who may still change something (see HOLD_RULES in field.js)
+      if (method !== 'GET' && method !== 'HEAD') {
+        const fs = await fieldState(env);
+        if (fs.on === false) {
+          const b = NEEDS_BODY.has(path) ? await request.clone().json().catch(() => ({})) : {};
+          const no = holdGate(fs, who, path, b);
+          if (no) return err(no, 403, { on_hold: true });
+        }
+      }
+      if (path === '/api/field') return json(fieldView(await fieldState(env), who));
+      if (path === '/api/admin/field') {
+        if (who.role !== 'hq' || (who.level || 'admin') !== 'admin') return err('The field work switch is for HQ admins', 403);
+        if (method === 'POST') {
+          const b = await request.json().catch(() => ({}));
+          const r = b.action === 'off' ? await switchOff(env, who, b, await sumNow(env)) : b.action === 'on' ? await switchOn(env, who, b) : { error: 'Unknown action' };
+          if (r.error) return err(r.error, r.status || 422, { held: r.held, kobo: r.kobo });
+          await bustBridge(env); return json(r);
+        }
+        const fs = await fieldState(env); const on = fs.on !== false; const holders = (await loadHq(env)).users.filter((u) => SWITCH_HOLDERS.includes(u.id)).map((u) => u.name);
+        return json({ ...fieldView(fs, who), holders, log: (fs.log || []).slice(0, 10), last_pull: fs.last_pull || null, pull_error: fs.pull?.error || null, rereading: on && Boolean(fs.resuming) && (await rereading(env)), field_end: SCHOOL_CLOSE, today: eatToday(),
+          open: on ? await openItems(env, await sumNow(env)) : null, held: on ? [] : await heldMessages(env), kobo: url.searchParams.get('check') === '1' ? await koboAnswers(env) : null });
+      }
 
       // ---------- role-aware overview ----------
       if (path === '/api/overview') {
@@ -351,7 +375,7 @@ export default {
       if (path.startsWith('/api/bridge')) {
         if (who.role !== 'hq') return err('HQ only', 403);
         try {
-          if (path === '/api/bridge') { const v = await bridgeFor(env, who, url.searchParams.get('fresh') === '1', ctx); if (!v) return json({ status: 'waiting' }); const hid = Array.isArray(who.hide) ? who.hide : []; if (hid.length) { const br = { ...v.br, needs: (v.br.needs || []).filter((n) => !(hid.includes('ops') && /operations item/i.test(n.title)) && !(hid.includes('messages') && /question/i.test(n.title)) && !(n.act && n.act.tab === 'patterns')) }; return json(br); } return json(v.br); }
+          if (path === '/api/bridge') { let v = await bridgeFor(env, who, url.searchParams.get('fresh') === '1', ctx); if (!v) return json({ status: 'waiting' }); if ((await fieldState(env)).on === false) v = { br: { ...v.br, needs: holdNeeds(v.br.needs) } }; const hid = Array.isArray(who.hide) ? who.hide : []; if (hid.length) { const br = { ...v.br, needs: (v.br.needs || []).filter((n) => !(hid.includes('ops') && /operations item/i.test(n.title)) && !(hid.includes('messages') && /question/i.test(n.title)) && !(n.act && n.act.tab === 'patterns')) }; return json(br); } return json(v.br); }
           if (path === '/api/bridge/update') { const v = await bridgeFor(env, who, false, ctx); if (!v) return err('No data yet', 404); const aud = url.searchParams.get('audience') || 'ed'; const u = await buildUpdate(env, aud, v.br, await sumNow(env)); return json({ audience: aud, audiences: AUDIENCES, ...u }); }
           if (path === '/api/bridge/snapshots') return json({ items: await listSnapshots(env) });
           if (path === '/api/bridge/snapshot' && method === 'POST') { if ((who.level || 'admin') === 'viewer') return err('Not allowed', 403); const b = await request.json().catch(() => ({})); return json(await saveSnapshot(env, who, b)); }
@@ -697,7 +721,7 @@ export default {
       // ---------- QA visits (HQ, not Advisors): the observers' quality-assurance form, read from KoBo and checked against the plan and records ----------
       if (path === '/api/qa' || path === '/api/qa/refresh') {
         if (who.role !== 'hq' || (Array.isArray(who.hide) && who.hide.length)) return err('QA visits are for the HQ team', 403);
-        if (path === '/api/qa/refresh') { if (method !== "POST") return err('Use POST', 405); await syncQa(env, { force: true }); } else await syncQa(env, { minAge: 150e3 }); // the background job refreshes it every minute, so opening the page only fetches when that job has fallen behind
+        if (path === '/api/qa/refresh') { if (method !== "POST") return err('Use POST', 405); await syncQa(env, { force: true }); } else if ((await fieldState(env)).on !== false) await syncQa(env, { minAge: 150e3 }); // the background job refreshes it every minute, so opening the page only fetches when that job has fallen behind
         await logActivity(env, who, 'Opened QA visits', '');
         return json(await qaView(env, await sumNow(env)));
       }
@@ -863,6 +887,7 @@ export default {
         const checks = [];
         const add = (ok, label, detail, fix) => checks.push({ ok, label, detail, fix: ok ? '' : fix });
         const stale = Object.entries(sync).filter(([, v]) => v.configured && (age(v.last_check) ?? 9999) > 40);
+        if ((await fieldState(env)).on === false) add(true, 'Field work is on hold', 'KoBo is not being read. Press Sync now to read it once.', ''); else
         add(!stale.length && Object.values(sync).every((v) => v.configured), 'KoBo connections are fresh', Object.entries(sync).map(([k, v]) => `${k}: ${age(v.last_check) ?? '–'} min ago`).join(' · '), 'Press Sync now. If it stays stale, check the KoBo token.');
         add(submitted === 10, 'Field plans submitted', `${submitted} of 10 regions (Dodoma pilot plan is separate)`, 'Remind the coordinators who have not submitted.');
         const d = plans[REGIONS.indexOf('DODOMA')];
@@ -1122,7 +1147,10 @@ export default {
       if (path === '/api/admin/reminders' && method === 'POST') { const b = await request.json(); return json({ results: await runReminders(env, { dry: b.dry !== false }) }); }
       if (path === '/api/admin/reminder-preview') { const m = await reminderEmail(env, (url.searchParams.get('region') || 'TANGA').toUpperCase(), eatToday(), env.SITE_URL || url.origin); return json(m || { subject: 'Nothing to remind', html: '<p>Nothing due right now.</p>', text: '' }); }
       if (path === '/api/admin/status') { const years = (await kv(env).get('v2:years')) || []; const archived = {}; for (const y of years) { const m = await kv(env).get(`v2:arch:${y}`); if (m) archived[y] = m; } return json({ sync: await syncStatus(env), years, archived }); }
-      if (path === '/api/admin/refresh' && method === 'POST') return json({ ran: await tick(env, { force: true }) });
+      if (path === '/api/admin/refresh' && method === 'POST') {
+        if ((await fieldState(env)).on === false) { const r = await pullOnce(env, who); return r.error ? err(r.error) : json({ ran: [], on_hold: true }); }
+        return json({ ran: await tick(env, { force: true }) });
+      }
       if (path === '/api/admin/resync' && method === 'POST') {
         const b = await request.json();
         if (b.kind === 'teachers') for (const y of await stateYears(env)) { const Y = await loadYear(env, y); if (Y && Object.keys(Y.tf || {}).length) { Y.tf = {}; Y.tfp = {}; await saveYear(env, y, Y); } } // teacher aggregates are rebuilt from scratch so nothing is counted twice
@@ -1147,29 +1175,35 @@ export default {
   async scheduled(event, env, ctx) {
     try {
       // a KoBo or roster problem must not stop the emails, News, backups and messages that follow
-      try { await ensureRoster(env, true); const out = await tick(env); if (out.length) console.log(JSON.stringify(out)); } catch (e) { console.error('sync failed: ' + (e && e.message)); }
+      // The field-work switch. On hold: KoBo is not read and nothing chases anyone. Corrections made meanwhile are still
+      // re-read, closed checks are still filed and backups still run. Just after switching on, alerts wait for the re-read.
+      let hold = false, resuming = false;
+      try { await ensureRoster(env, true); const fs = await fieldState(env); hold = fs.on === false;
+        const out = !hold ? await tick(env) : fs.pull ? [await pullStep(env)] : await tick(env, { holdOnly: true }); if (out.length) console.log(JSON.stringify(out).slice(0, 600));
+        if (!hold) resuming = await stillResuming(env, fs); } catch (e) { console.error('sync failed: ' + (e && e.message)); }
+      const quiet = hold || resuming;
       const hhmm = new Date().toISOString().slice(11, 16);
       const hourNow = Number(hhmm.slice(0, 2));
       const alertSlot = { '04:05': 'morning', '05:30': 'queries', '08:00': 'silent', '13:30': 'evening' }[hhmm] || (hhmm.endsWith(':00') && hourNow >= 4 && hourNow <= 15 ? 'health' : null); // health: every hour of the field day
-      if (alertSlot) {
+      if (alertSlot && !quiet) {
         const day = eatToday(); const last = (await kv(env).get('v2:push:ran')) || {};
         const ranKey = alertSlot + ':' + hhmm;
         if (last[ranKey] !== day) { last[ranKey] = day; await kv(env).put('v2:push:ran', last); const sum = await kv(env).get('v2:sum:' + CURRENT_YEAR); console.log('alerts ' + JSON.stringify(await runAlerts(env, alertSlot, sum)).slice(0, 400)); }
       }
-      try { if (hhmm === '05:30' || hhmm === '12:00') { const rr = await hqReminders(env, ctx, hhmm.replace(':', '')); if (rr && rr.length) console.log('hq reminders ' + JSON.stringify(rr)); } } catch (e) { console.error('hq reminders failed: ' + (e && e.message)); }
-      try { if (hourNow >= 2 && hourNow <= 17 && new Date().getUTCMinutes() % 2 === 0) await refreshBridgeAll(env, ctx); } catch (e) { console.error('bridge refresh failed: ' + (e && e.message)); }
-      try { if (new Date().getUTCMinutes() % 3 === 0) { const s = await sumNow(env); const n = await reconcileClosedChecks(env, (s && s.flags) || []); if (n) console.log('closed checks archived: ' + n); } } catch (e) { console.error('closed-check reconcile failed: ' + (e && e.message)); }
+      if (!quiet) try { if (hhmm === '05:30' || hhmm === '12:00') { const rr = await hqReminders(env, ctx, hhmm.replace(':', '')); if (rr && rr.length) console.log('hq reminders ' + JSON.stringify(rr)); } } catch (e) { console.error('hq reminders failed: ' + (e && e.message)); }
+      if (!quiet) try { if (hourNow >= 2 && hourNow <= 17 && new Date().getUTCMinutes() % 2 === 0) await refreshBridgeAll(env, ctx); } catch (e) { console.error('bridge refresh failed: ' + (e && e.message)); }
+      try { if (new Date().getUTCMinutes() % 3 === 0 && !(await rereading(env))) { const s = await sumNow(env); const n = await reconcileClosedChecks(env, (s && s.flags) || []); if (n) console.log('closed checks archived: ' + n); } } catch (e) { console.error('closed-check reconcile failed: ' + (e && e.message)); }
       try { if (hhmm === '14:30') { const n = await takePending(env); if (n > 0) await pushTo(env, (w) => Boolean(w && w.role === 'hq' && String(w.id) === 'hq:' + (env.BOX_READER || 'h3')), { title: 'Suggestion box', body: `${n} new message${n > 1 ? 's' : ''} in the suggestion box`, url: '/#boxed' }); } } catch (e) { console.error('box alert failed'); }
-      try { const cs = await syncCalendar(env); if (cs) console.log('calendar ' + JSON.stringify(cs).slice(0, 400)); } catch (e) { console.error('calendar sync failed: ' + (e && e.message)); }
-      try { const qs = await syncQa(env, { minAge: 50e3 }); if (qs) console.log('qa ' + JSON.stringify(qs).slice(0, 200)); const qal = await alertQa(env); if (qal.sent || qal.baseline) console.log('qa alert ' + JSON.stringify(qal)); } catch (e) { console.error('qa sync failed: ' + (e && e.message)); }
-      try { if (['11:30', '13:30', '04:05'].includes(hhmm)) { const cv = await runCover(env, hhmm, await sumNow(env)); if (cv && cv.sent) console.log('cover ' + JSON.stringify(cv)); } } catch (e) { console.error('cover failed: ' + (e && e.message)); }
-      try { const ln = await runLateNotices(env, hhmm); if (ln && ln.sent) console.log('late notices ' + JSON.stringify(ln)); } catch (e) { console.error('late notices failed: ' + (e && e.message)); }
-      try { const fj = await maybeRunFormJob(env); if (fj) console.log('formjob ' + JSON.stringify(fj).slice(0, 600)); } catch (e) { console.error('form job failed: ' + (e && e.message)); }
-      try { const nw = await runDueNews(env); if (nw.length) console.log('news ' + JSON.stringify(nw)); if (new Date().getUTCMinutes() % 15 === 0) { const ms = await checkMilestones(env); if (ms && ms.length) console.log('milestones ' + JSON.stringify(ms)); } } catch (e) { console.error('news failed: ' + (e && e.message)); }
-      try { const mj = await runDueMessages(env); if (mj) console.log('messages ' + JSON.stringify(mj).slice(0, 500)); } catch (e) { console.error('messages failed: ' + (e && e.message)); }
-      if (hhmm === '04:00' && new Date().getUTCDay() === 1) { try { const md = await mondayDraft(env); if (md) console.log('monday draft ' + JSON.stringify(md)); } catch (e) { console.error('monday draft failed: ' + (e && e.message)); } }
+      if (!quiet) try { const cs = await syncCalendar(env); if (cs) console.log('calendar ' + JSON.stringify(cs).slice(0, 400)); } catch (e) { console.error('calendar sync failed: ' + (e && e.message)); }
+      if (!quiet) try { const qs = await syncQa(env, { minAge: 50e3 }); if (qs) console.log('qa ' + JSON.stringify(qs).slice(0, 200)); const qal = await alertQa(env); if (qal.sent || qal.baseline) console.log('qa alert ' + JSON.stringify(qal)); } catch (e) { console.error('qa sync failed: ' + (e && e.message)); }
+      if (!quiet) try { if (['11:30', '13:30', '04:05'].includes(hhmm)) { const cv = await runCover(env, hhmm, await sumNow(env)); if (cv && cv.sent) console.log('cover ' + JSON.stringify(cv)); } } catch (e) { console.error('cover failed: ' + (e && e.message)); }
+      if (!quiet) try { const ln = await runLateNotices(env, hhmm); if (ln && ln.sent) console.log('late notices ' + JSON.stringify(ln)); } catch (e) { console.error('late notices failed: ' + (e && e.message)); }
+      if (!quiet) try { const fj = await maybeRunFormJob(env); if (fj) console.log('formjob ' + JSON.stringify(fj).slice(0, 600)); } catch (e) { console.error('form job failed: ' + (e && e.message)); }
+      if (!quiet) try { const nw = await runDueNews(env); if (nw.length) console.log('news ' + JSON.stringify(nw)); if (new Date().getUTCMinutes() % 15 === 0) { const ms = await checkMilestones(env); if (ms && ms.length) console.log('milestones ' + JSON.stringify(ms)); } } catch (e) { console.error('news failed: ' + (e && e.message)); }
+      if (!quiet) try { const mj = await runDueMessages(env); if (mj) console.log('messages ' + JSON.stringify(mj).slice(0, 500)); } catch (e) { console.error('messages failed: ' + (e && e.message)); }
+      if (!quiet && hhmm === '04:00' && new Date().getUTCDay() === 1) { try { const md = await mondayDraft(env); if (md) console.log('monday draft ' + JSON.stringify(md)); } catch (e) { console.error('monday draft failed: ' + (e && e.message)); } }
       const bk = await maybeRunScheduledBackup(env); if (bk) console.log('backup ' + JSON.stringify(bk));
-      const dg = await maybeRunScheduledDigests(env);
+      const dg = quiet ? null : await maybeRunScheduledDigests(env);
       if (dg) console.log('digest ' + JSON.stringify(dg).slice(0, 500));
     } catch (e) {
       console.error('scheduled run failed: ' + (e && e.message));

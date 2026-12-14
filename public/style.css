@@ -569,3 +569,22 @@ table.kv{table-layout:fixed;max-width:100%}table.kv td{overflow-wrap:anywhere;wo
   .act-row .btn{flex:0 0 auto;padding:4px 9px;font-size:12px}
   .act-row .btn .lg{display:none}.act-row .btn .sh{display:inline}
 }
+
+/* field-work switch: the bar on every page while on hold, and its page in Admin */
+#holdbar{max-width:1180px;margin:5px auto 0;background:var(--gold);color:var(--on-gold);border-radius:8px;padding:5px 10px;font-size:12.5px;line-height:1.35}
+#holdbar[hidden]{display:none}
+#holdbar b{font-family:var(--f-display);font-size:13px}
+body [data-held]{opacity:.45;cursor:not-allowed}
+@media(min-width:900px){body.hqdesk #holdbar{max-width:none;margin:5px 8px 0 224px}}
+.fw{display:grid;gap:14px;max-width:760px}
+.fw-now{border-left:6px solid var(--good)}.fw-now.off{border-left-color:var(--warn)}
+.fw-word{font:700 22px var(--f-display);color:var(--good-ink)}.fw-now.off .fw-word{color:var(--warn-ink)}
+.fw-meta{font-size:13px;color:var(--ink2);margin-top:4px}
+.fw-open td{padding:5px 8px 5px 0;border-bottom:1px solid var(--line)}.fw-open td.num{text-align:right;font-weight:700;width:60px}
+.fw-l{display:grid;gap:4px;font-size:13px;font-weight:600;margin:10px 0}
+.fw-l input{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:8px;font:14px var(--f-body);font-weight:400}
+.fw-h{margin:12px 0 4px;font-size:14px}
+.fw-held{display:flex;gap:10px;justify-content:space-between;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+.fw-held>div{min-width:0;flex:1 1 220px}.fw-held .m{font-size:12.5px;color:var(--ink3)}
+.fw-held select{padding:7px 10px;border:1px solid var(--line);border-radius:8px;font:14px var(--f-body)}
+.fw .banner{margin-top:10px}

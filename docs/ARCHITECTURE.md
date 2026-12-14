@@ -34,6 +34,13 @@ The observers' checklist is its own KoBo project (`KOBO_ASSET_QA` in `wrangler.t
 ## Team patterns: answers and phones
 `src/answers.js` turns each test record into counts (blocks asked, blocks mixed) at ingest (`c.ap` per cell, plus up to 4 exemplar record ids in `c.ex.ap`). No answers and no pupil details are stored. `summarize` compares each person's mixed blocks with the other testers at the same school and grade and builds a per-person phone profile (pilot day excluded). Both go into `sum.extra`, kept apart from `sum.admins` and `sum.days` so field staff never receive them; only `src/patterns.js` (HQ only) reads `sum.extra`. Records read before this was added carry no counts until the Students data is rebuilt (needs the Executive Director's or systems owner's approval; see the rebuild rules in CLAUDE.md). The rule for the answers signal (at least 30 full tests, mixed blocks at 65% or less of the comparison, no-mixed tests at 40% or more, z of -4 or lower) was calibrated on the 2025 season; change it only with `test/answers_test.mjs` passing.
 
+## The field-work switch
+One switch for the whole Command Center, stored in `v2:field` (default ON). `src/field.js` holds the rules, both flips and the last KoBo reading; `src/fieldstate.js` answers "are we on hold?"; `public/fieldswitch.js` draws the bar, fades what the server would refuse and draws Admin, Field work.
+- **The server decides.** `HOLD_RULES` lists every API route with who may still write while on hold. A route that is not listed is refused, and `test/field_switch_test.mjs` fails until it is listed. **Add every new route there.**
+- On hold the once-a-minute job does not read KoBo and skips everything that chases people. Corrections asked for meanwhile are still re-read; backups still run. `pushTo` reaches HQ only.
+- Switching on queues a full re-read of the current year and practice; alerts wait until it finishes (2 hours at most).
+- Who holds the switch: `SWITCH_HOLDERS` (HQ account ids) in `src/field.js`.
+
 ## Tests
 `sh test/run_all.sh` bundles and runs every `test/*_test.mjs`. `python3 test/live_access_check.py` checks the live system's access gates. `test/harness.mjs` runs the real Worker locally on port 8788 with synthetic data.
 

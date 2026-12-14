@@ -10,7 +10,7 @@ import { dirname, join, basename } from 'node:path';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 let failed = false;
 
-for (const f of ['public/app.js', 'public/i18n-sw.js', 'src/index.js']) {
+for (const f of ['public/app.js', 'public/fieldswitch.js', 'public/i18n-sw.js', 'src/index.js']) {
   const r = spawnSync(process.execPath, ['--check', join(root, f)], { encoding: 'utf8' });
   if (r.status !== 0) { console.log(`SYNTAX ERROR in ${f}\n${r.stderr}`); failed = true; }
 }

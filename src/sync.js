@@ -145,17 +145,17 @@ async function processPage(env, kind) {
 
 const configured = (env, kind) => Boolean(env[KINDS[kind].asset] && env.KOBO_TOKEN);
 
-export async function tick(env, { force = false } = {}) {
+export async function tick(env, { force = false, kind = null, holdOnly = false } = {}) {
   const lock = kv(env);
   if (!(await lock.acquire('tick', 55000))) return [{ skipped: 'another sync is running' }];
   try {
-    return await tickInner(env, { force });
+    return await tickInner(env, { force, only: kind, holdOnly });
   } finally {
     await lock.release('tick');
   }
 }
 
-async function tickInner(env, { force }) {
+async function tickInner(env, { force, only, holdOnly }) {
   await startRebuild(env);
   const dirty = await kv(env).get('v2:dirty');
   if (dirty && dirty.length) {
@@ -168,8 +168,9 @@ async function tickInner(env, { force }) {
   const fieldHours = hourUtc >= 4 && hourUtc <= 15; // 07:00-18:00 EAT
   const out = [];
   for (const kind of Object.keys(KINDS)) {
-    if (!configured(env, kind)) continue;
+    if (!configured(env, kind) || (only && kind !== only)) continue;
     const wm = await kv(env).get(wmKey(kind));
+    if (holdOnly && !wm?.only) continue; // field work on hold: only finish a re-read that a correction or deletion asked for
     if (wm?.cursor) { if (force) return [{ kind, skipped: 'pass in progress', pages: wm.pages }]; const t0 = Date.now(); let r = await processPage(env, kind); out.push(r); while (wm.only && !r.done && Date.now() - t0 < 15000 && out.length < 6) { r = await processPage(env, kind); out.push(r); } return out; } // the cron carries a pass forward, one page per tick
     const age = wm?.last_check ? now - Date.parse(wm.last_check) : Infinity;
     const every = fieldHours ? 5 * 60 * 1000 : 60 * 60 * 1000;

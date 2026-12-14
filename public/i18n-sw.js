@@ -1,5 +1,13 @@
 // Kiswahili sanifu for the volunteer pages. Exact phrases first, then patterns for sentences with numbers.
 window.SW_EXACT = {
+"On hold.":"Imesitishwa.",
+"What does \"On hold\" mean?":"Neno \"Imesitishwa\" maana yake nini?",
+"Field work is switched off for now. You can read everything, but nothing can be added or changed, and the field team gets no alerts or emails. You do not need to do anything.":"Kazi ya uwandani imesitishwa kwa sasa. Unaweza kusoma kila kitu, lakini hakuna kinachoweza kuongezwa wala kubadilishwa, na timu ya uwandani haipati arifa wala barua pepe. Huhitaji kufanya lolote.",
+"You can look, but you cannot add or change anything.":"Unaweza kusoma, lakini huwezi kuongeza wala kubadilisha chochote.",
+"Taking a last reading from KoBo.":"Inasoma KoBo mara ya mwisho.",
+"Field work is on hold":"Kazi ya uwandani imesitishwa",
+"Field work is on hold. Nothing was changed.":"Kazi ya uwandani imesitishwa. Hakuna kilichobadilishwa.",
+"Field work is on hold. You can read everything, but nothing can be added or changed. Nothing was saved.":"Kazi ya uwandani imesitishwa. Unaweza kusoma kila kitu, lakini huwezi kuongeza wala kubadilisha chochote. Hakuna kilichohifadhiwa.",
 "Guides and manuals":"Miongozo na vitabu",
 "Download them to your phone or computer. They open in Word or any document reader.":"Zipakue kwenye simu au kompyuta yako. Hufunguka kwenye Word au programu yoyote ya kusoma nyaraka.",
 "User guide":"Mwongozo wa mtumiaji",
@@ -585,7 +593,7 @@ window.SW_EXACT = {
     [/\bTest admin\b/g, 'Msimamizi wa upimaji'], [/\bno school today\b/g, 'hakuna shule leo'], [/\bVolunteer (\d)/g, 'Mjitolea $1'],
     [/(\d+) to answer/g, (m, a) => `${a} ${Number(a) === 1 ? 'ya' : 'za'} kujibu`], [/(\d+) waiting for your review/g, '$1 zinasubiri ukaguzi wako'],
     [/(\d+) waiting for a volunteer to answer/g, '$1 zinasubiri mjitolea ajibu'], [/(\d+) in review \(follow them\)/g, '$1 ziko kwenye ukaguzi (zifuatilie)'],
-    [/\bGrade (\d)/g, 'Darasa la $1'], [/\bGr (\d)/g, 'Dar. $1'], [/\bTRAINING SCHOOL (\d)/g, 'SHULE YA MAFUNZO $1'],
+    [/^Data as of (.+)\.$/, 'Taarifa hadi $1.'], [/\bGrade (\d)/g, 'Darasa la $1'], [/\bGr (\d)/g, 'Dar. $1'], [/\bTRAINING SCHOOL (\d)/g, 'SHULE YA MAFUNZO $1'],
     [/ \+ /g, ' + '],
   ];
   const dates = (s) => s.replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)(?=,? \d)/g, (m) => WD[m]).replace(/\b(\d{1,2}) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b/g, (m, d, mo) => `${d} ${MO[mo]}`);

@@ -7,6 +7,7 @@ import { STAFF, SCHOOL_BY_ID, REGIONS, eatToday, addWorkingDays, FIELD_START, FI
 import { loadQueries, decorate, overdueQueries } from './queries.js';
 import { getPlan, withNotices } from './plan.js';
 import { silentVisits } from './brief.js';
+import { onHold } from './fieldstate.js';
 
 const enc = new TextEncoder();
 const title = (s) => String(s || '').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
@@ -60,8 +61,10 @@ async function sendOne(env, h, sub, alert) {
   return res.ok ? 'sent' : `error ${res.status}`;
 }
 
-export async function pushTo(env, predicate, alert) {
+export async function pushTo(env, wanted, alert) {
   if (!pushReady(env)) return { skipped: 'push is not set up' };
+  // field work on hold: no alert reaches the field team, whatever asked for it
+  const predicate = (await onHold(env)) ? (w) => Boolean(w && w.role === 'hq' && wanted(w)) : wanted;
   const subs = (await kv(env).get(SUBS)) || {};
   const out = { sent: 0, gone: 0, errors: [] };
   let changed = false;

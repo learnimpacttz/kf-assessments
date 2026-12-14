@@ -51,6 +51,13 @@ Use `npm run deploy`. It checks that wrangler is logged in as the LearnImpact ac
 - A finding reaches a team only when an HQ Editor or Admin presses Send to team as query. It then follows the normal query chain.
 - If the form changes (new questions), the page picks up the new wording within 6 hours, or at once after Read new visits now. Questions named `rand_p1` to `rand_p4` (pupil numbers) and `follow_up` are read by name; do not rename them.
 
+## Field work ON and OFF
+- Admin, Field work. Only the two switch holders, each with their own code. The shared HQ code cannot do it.
+- Switching off: give a reason; the system reads KoBo one last time and takes a full backup (a few minutes). Check the page shows "Data as of" and no red warning.
+- Switching on: KoBo must answer. Choose Send now or Do not send for every held message. Numbers can be incomplete until the re-read finishes.
+- On hold and KoBo records changed by a correction: they are re-read as usual. Anything else new in KoBo: press Sync now (reads once).
+- The switch does not set up a new round (dates, people, targets and forms are in `src/config.js` and the forms).
+
 ## Rules
 - Real data is never deleted outside the chain. Originals are saved before any change.
 - Do not share the shared HQ code or the access-code list.

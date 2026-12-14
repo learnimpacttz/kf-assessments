@@ -577,7 +577,7 @@ function dayNotesList(plan, byDate) {
 const SCH = (id) => (S.plan?.schools || []).find((s) => s.id === id)?.name || id;
 const enrolLine = (e) => (e ? `<div class="m" style="font-size:12px">Enrollment: ${[1, 2, 3].map((g) => (e[g] ? `Gr${g} <b>${e[g][2]}</b>` : '')).filter(Boolean).join(' · ')}</div>` : '<div class="m" style="font-size:12px">Enrollment: not in the baseline yet</div>');
 function planBuilder(P, canEdit, region) {
-  if (!canEdit) return '<div class="note">The plan has not been submitted yet.</div>';
+  if (!canEdit || (fwHeld() && !P.plan.visits.length)) return '<div class="note">The plan has not been submitted yet.</div>'; // on hold, unsaved suggestions are not a plan
   const cur = S.draft || (P.plan.visits.length ? P.plan.visits : suggest(P.schools, region, P.staff));
   S.draft = cur;
   if (!S.dayNotes) S.dayNotes = { ...(P.plan.day_notes || {}) };
@@ -585,7 +585,7 @@ function planBuilder(P, canEdit, region) {
   const people = P.staff.map((p) => p.name);
   const leads = P.staff.filter((p) => /^(RC|ARC)$/.test(p.position)).map((p) => p.name);
   const rows = P.schools.map((s) => { const v = byId[s.id] || { school: s.id, date: '', start: '08:00', team: [] }; return `<tr><td><b>${esc(s.name)}</b>${enrolLine(s.enrol)}</td><td class="hide-s">${esc(title(s.lga))}</td><td class="hide-s">${esc(armLabel(s))}</td><td><input type="date" data-pl="date" data-s="${s.id}" value="${esc(v.date)}" min="${planFrom(region)}" max="${S.cfg.field.end}"></td><td><input type="time" data-pl="start" data-s="${s.id}" value="${esc(v.start)}"></td><td><select data-pl="lead" data-s="${s.id}" title="Who leads this school"><option value="">Lead: auto</option>${leads.map((n) => `<option value="${esc(n)}" ${(v.lead || '') === n ? 'selected' : ''}>Lead: ${esc(n.split(' ')[0])}</option>`).join('')}</select><details class="teamd"><summary>${(v.team || []).length ? esc((v.team || []).map((n) => n.split(' ')[0]).join(', ')) : 'Choose team'}</summary><div class="teamlist">${people.map((n) => `<label><input type="checkbox" data-pt="${s.id}" data-pl="team" data-s="${s.id}" value="${esc(n)}" ${(v.team || []).includes(n) ? 'checked' : ''}> ${esc(n)}</label>`).join('')}</div></details></td></tr>`; }).join('');
-  return `<div class="banner">Not submitted yet. The dates and teams below follow the protocol: 2 schools a day, the Regional Coordinator and the Assistant each leading one school with 2 volunteers. The Lead is the RC or the ARC; where both are at one school the RC leads. Change what does not fit. After you submit the plan locks.</div>
+  return `${fwHeld() ? '<div class="banner">Not submitted yet. This is the saved draft.</div>' : `<div class="banner">Not submitted yet. The dates and teams below follow the protocol: 2 schools a day, the Regional Coordinator and the Assistant each leading one school with 2 volunteers. The Lead is the RC or the ARC; where both are at one school the RC leads. Change what does not fit. After you submit the plan locks.</div>`}
   <div class="card" style="margin-top:12px"><div class="tbl"><table><thead><tr><th>School</th><th class="hide-s">LGA</th><th class="hide-s">Type</th><th>Date</th><th>Start</th><th>Team</th></tr></thead><tbody>${rows}</tbody></table></div>
   <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec" data-act="resuggest">Re-suggest dates and teams</button></div></div>
   ${dayReasonPanel(region, cur)}
@@ -770,7 +770,7 @@ function viewAdmin() {
   const a = S.adm; if (!a) return '<div class="empty">Loading…</div>';
   const sync = Object.entries(a.status.sync).map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${v.configured ? '<span class="pill good">connected</span>' : '<span class="pill bad">not set</span>'}</td><td class="num r">${fmt(v.records_last_pass)}</td><td>${v.in_progress ? `<span class="pill warn">syncing · page ${v.pages}</span>` : '<span class="pill good">idle</span>'}</td><td>${v.last_done ? new Date(v.last_done).toLocaleString('en-GB') : '–'}</td></tr>`).join('');
   const codes = a.codes ? a.codes.codes.map((c) => `<tr><td>${esc(title(c.region))}</td><td>${esc(c.position)}</td><td>${esc(c.name)}</td><td class="num"><b>${esc(c.code)}</b></td></tr>`).join('') : '';
-  const SECTIONS = [['health', 'Health'], ['people', 'People & access'], ['messages', 'Messages'], ['forms', 'KoBo & forms'], ['safety', 'Data safety'], ['layouts', 'Layouts'], ['settings', 'Settings']];
+  const SECTIONS = [['health', 'Health'], ['field', 'Field work'], ['people', 'People & access'], ['messages', 'Messages'], ['forms', 'KoBo & forms'], ['safety', 'Data safety'], ['layouts', 'Layouts'], ['settings', 'Settings']];
   const cur = SECTIONS.some((x) => x[0] === S.admSub) ? S.admSub : (store.get('kf_admsub') || 'health');
   const part = {
     health: () => `${readinessCard(a)}<div class="card"><h3>Data connections</h3><div class="sub">Student tests, sampling and teacher forms are read from KoBo every 5 minutes in field hours</div><div class="tbl"><table><thead><tr><th>Form</th><th>Status</th><th class="r">Records read</th><th>State</th><th>Last complete</th></tr></thead><tbody>${sync}</tbody></table></div></div>
@@ -789,6 +789,7 @@ ${storageCard()}${activityCard(a)}`,
     safety: () => `${backupDaysCard(a)}`,
     settings: () => `${settingsCard(a)}`,
     layouts: () => layoutsCard(),
+    field: () => fieldSwitchCard(a),
   };
   const nav = `<div class="sel admnav" style="margin:6px 0 12px;flex-wrap:wrap">${SECTIONS.map(([k, t]) => `<button class="btn sm ${k === cur ? '' : 'sec'}" data-act="admSub" data-v="${k}">${t}</button>`).join('')}</div>`;
   return `<div class="pagehead"><div><h2>Admin</h2><p>Readiness, data connections, people, access codes and backups</p></div><button class="btn" data-act="refreshNow">Sync now</button></div>
@@ -1727,7 +1728,7 @@ function actItems() {
     const D = S.dm; if (!hq && D && D.unread) { const m = D.items.filter((x) => !x.read); const t = actToneAge((m[m.length - 1] || {}).at || actNow().toISOString()); add(t.tone, t.label, `${D.unread} new message${D.unread > 1 ? 's' : ''}${m[0] ? ': ' + m[0].from + ' - ' + m[0].text.slice(0, 50) : ''}`, { tab: 'news', label: 'Read' }); } }
   if (typeof boxReader === 'function' && boxReader() && T !== 'boxed' && S.bxSum && S.bxSum.unsaved > 0 && !S.bxHide) add('plain', 'To do', `Suggestion box: ${S.bxSum.unsaved} message${S.bxSum.unsaved === 1 ? '' : 's'} not saved to a file yet`, { tab: 'boxed', label: 'Open the box' });
   const ac = S.askC; if (ac && T !== 'ask' && T !== 'questions') { const n = ac.to_answer || 0, m2 = ac.mine_answered || 0; if (n) add('plain', 'To do', `${n} question${n === 1 ? '' : 's'} to answer`, { tab: hq ? 'questions' : 'ask', label: 'Open Questions' }); else if (m2) add('plain', 'To do', `${m2} answer${m2 === 1 ? '' : 's'} to your question${m2 === 1 ? '' : 's'}`, { tab: hq ? 'questions' : 'ask', label: 'Read' }); }
-  return actSort(out);
+  return actSort(fwNeeds(out));
 }
 function actionBox() {
   const items = actItems(); if (!items.length) return ''; const worst = items[0].tone; const n = items.length;
@@ -1737,7 +1738,7 @@ function actionBox() {
 }
 // Pending work for an HQ person, on every page: reviews first, each button opens the work itself
 function remBanner() {
-  if (!S.who || S.who.role !== 'hq' || S.viewAs || S.tab === 'today' || !S.br || (S.who.level || 'admin') === 'viewer') return '';
+  if (!S.who || S.who.role !== 'hq' || S.viewAs || S.tab === 'today' || !S.br || (S.who.level || 'admin') === 'viewer' || fwHeld()) return '';
   let until = 0; try { until = Number(store.get('kf_rem_until') || 0); } catch { /* ignore */ } if (Date.now() < until) return '';
   const pend = (S.br.needs || []).filter((n) => n.act && ['allq', 'clean', 'questions'].includes(n.act.tab) && /review|waits|wait|request|question|reply/i.test(n.title)); if (!pend.length) return '';
   const old = S.br.queries && S.br.queries.oldest >= 3;
@@ -1752,7 +1753,7 @@ function render() {
   trackTab();
   const tabs = layoutTabs(TABS[roleKey()].filter(([k]) => tabAllowed(k)));
   if (!tabs.find((t) => t[0] === S.tab)) { const st = startKey(); S.tab = st && tabs.find((t) => t[0] === st) ? st : tabs[0][0]; if (S.tab !== tabs[0][0] && !S.viewAs) { const want = S.tab; setTimeout(() => { if (S.tab === want) selectTab(want); }, 0); } }
-  const badge = (k) => { if (k === 'cover' && S.tab !== 'cover') { cvBriefEnsure(); const n = (S.cvBr && S.cvBr.act) || 0; return n ? ` <span class="nbadge" style="background:var(--bad);color:var(--bad-bg)">${n}</span>` : ''; } if (k === 'news' && S.tab !== 'news') { const n = unreadNews().length + ((S.dm && S.dm.unread) || 0); return n ? ` <span class="nbadge">${n}</span>` : ''; } if ((k === 'ask' || k === 'questions') && S.tab !== k && S.askC) { const n = (S.askC.to_answer || 0) + (S.askC.mine_answered || 0); return n ? ` <span class="nbadge">${n}</span>` : ''; } return ''; };
+  const badge = (k) => { if (fwHeld() && ['cover', 'ask', 'questions'].includes(k)) return ''; if (k === 'cover' && S.tab !== 'cover') { cvBriefEnsure(); const n = (S.cvBr && S.cvBr.act) || 0; return n ? ` <span class="nbadge" style="background:var(--bad);color:var(--bad-bg)">${n}</span>` : ''; } if (k === 'news' && S.tab !== 'news') { const n = unreadNews().length + ((S.dm && S.dm.unread) || 0); return n ? ` <span class="nbadge">${n}</span>` : ''; } if ((k === 'ask' || k === 'questions') && S.tab !== k && S.askC) { const n = (S.askC.to_answer || 0) + (S.askC.mine_answered || 0); return n ? ` <span class="nbadge">${n}</span>` : ''; } return ''; };
   let n2 = $('#nav2'); if (!n2) { n2 = document.createElement('nav'); n2.id = 'nav2'; n2.setAttribute('role', 'tablist'); $('#nav').after(n2); }
   const GRP = roleKey() === 'hq' ? HQ_GROUPS : GROUPS[roleKey()];
   if (GRP) {
@@ -1768,7 +1769,7 @@ function render() {
   $('#who').innerHTML = whoHtml(); $('#gsb').hidden = !S.who;
   const pd = S.ov && S.ov.plan_due;
   let planBanner = '';
-  if (pd && !pd.locked && !S.viewAs) {
+  if (pd && !pd.locked && !S.viewAs && !fwHeld()) {
     const left = Math.round((Date.parse(pd.deadline) - Date.parse(new Date(Date.now() + 3 * 3600e3).toISOString().slice(0, 10))) / 86400000);
     const msg = left > 0 ? `Submit your whole-field plan by ${dayName(pd.deadline)} (${left} day${left > 1 ? 's' : ''} left).` : left === 0 ? 'Your whole-field plan is due TODAY.' : `Your whole-field plan is overdue (it was due ${dayName(pd.deadline)}).`;
     planBanner = `<div class="banner ${left <= 0 ? 'bad' : ''}"><b>Plan not submitted.</b> ${left > 0 ? `Due ${dayName(pd.deadline)} (${left} day${left > 1 ? 's' : ''} left).` : left === 0 ? 'Due TODAY.' : 'Overdue.'} Notices to schools depend on it. <a href="#plan" data-tab="plan"><b>Open Plan &amp; calendar</b></a></div>`;
@@ -1783,7 +1784,7 @@ function render() {
   applyLayout();
   collapseIntros();
   if (S.who && S.who.role === 'hq' && !S.viewAs) hydrateNotes();
-  guestChrome();
+  guestChrome(); fwPaint();
   enhanceCollapsible(); stackTables(); addBoxCard(); if (boxField() && S.bxOpen === undefined) loadBoxOpen();
   document.body.classList.toggle('hasbox', Boolean(boxField() && S.bxOpen)); // the top bar has one more icon, so the platform name gives way on a small phone
   aiRender();
@@ -2016,6 +2017,7 @@ function bvAction(a, t, e) {
 // ---------- Help ----------
 const HELP = {
   common: [
+    ['What does "On hold" mean?', 'Field work is switched off for now. You can read everything, but nothing can be added or changed, and the field team gets no alerts or emails. You do not need to do anything.'],
     ['Install the app on your phone (Android)', '<ol style="margin:4px 0 8px;padding-left:20px"><li>Open the link or scan the QR code below in <b>Chrome</b>. (If you tapped the link inside WhatsApp, Facebook or another app, choose <b>Open in Chrome</b> from its menu first.)</li><li>Enter your access code.</li><li>Tap the menu <b>&#8942;</b> (three dots, top right of Chrome), then <b>Install app</b>, or <b>Add to Home screen</b> if you do not see Install. Tap <b>Install</b>.</li><li>Look for the <b>KiuFunza</b> icon on your home screen or in your apps list. From now on open it from the icon, with no link.</li></ol><p><b>If you do not see Install app:</b> update Chrome from the Play Store, make sure you are in Chrome and not another browser, and try again. In <b>Samsung Internet</b>: menu, <b>Add page to</b>, <b>Home screen</b>.</p><p><b>Alerts:</b> tap the bell icon at the top of the app and choose <b>Allow</b>. If you chose Block by mistake: Settings, Apps, KiuFunza (or Chrome), Notifications, switch on.</p><p><b>Updates:</b> tap the refresh icon at the top, or pull the page down from the top. You do not need to close and reopen the app.</p><p style="margin-top:8px"><img src="/api/qr.png" width="160" height="160" alt="QR code for the dashboard" style="border:1px solid var(--line);background:#fff"><br><span class="m">Scan with your camera to open the dashboard.</span></p>'],
     ['Install the app on your phone (iPhone)', '<ol style="margin:4px 0 8px;padding-left:20px"><li>Open the link in <b>Safari</b>, not inside WhatsApp or another app.</li><li>Enter your access code.</li><li>Tap <b>Share</b> (the square with an arrow), scroll down, tap <b>Add to Home Screen</b>, then <b>Add</b>.</li><li>Open the <b>KiuFunza</b> icon from your home screen. Alerts work only when it is opened from that icon.</li></ol>'],
     ['Language and appearance', 'Open the account menu (your initials, top right). Under <b>Lugha · Language</b> choose Kiswahili or English (Kiswahili covers the pages for test admins). Under <b>Appearance</b> choose light, dark or automatic.'],
@@ -2053,6 +2055,7 @@ const HELP = {
     ['Reports', 'RCs can build, edit and download reports for their region (Excel, Word, PDF, CSV).'],
   ],
   hq: [
+    ['Field work ON and OFF', 'Open <b>Admin</b>, then <b>Field work</b>. ON is normal field work. OFF puts everything on hold: KoBo is not read, nothing chases the field team, and they can only look. HQ reviewers can still correct records. Only the two people who hold the switch can change it. Switching on does not set up a new field round.'],
     ['Correct a pupil number', 'Data cleaning, Suggest a deletion or an edit, Edit records. Choose the Students project, find the school, tick the records with the wrong number, choose Pupil number / ID, and type the new number beside each ticked record. Type <b>only the pupil number, from 1 to 400</b>: it is the last digits of the pupil ID, so for 2026PS21030253006 you type 6, not the whole ID. Beside the box you see what the ID will become. Write the reason and press Suggest. What you have typed stays in the boxes if the page refreshes, and the button shows Sending while KoBo is checked (up to a minute): wait, and do not press it again.'],
     ['A record says "in a request"', 'A record that is already in someone\'s open request cannot be put in another one. The row says whose request it is and where it waits (for example Mundo\'s request, waiting for Joram). Press <b>Open it</b> to go to that request and act on it there: Joram confirms what Mundo suggests, Mundo makes the final decision, and the person who suggested it can withdraw it.'],
     ['Correct the attendance on a sampling form', 'Data cleaning, Suggest a deletion or an edit, Edit records. Choose the Sampling project, find the school, tick the form, choose Pupils present on the sampling day, type the right number (1 to 20) and write the reason. Only the attendance answer changes. It works only when 20 or fewer pupils were present (the form draws nobody then, so every present pupil is tested). A class with more than 20 present needs a new random draw, so ask the systems owner. It goes through the same chain as other edits: Joram initiates, Mundo applies, the original is saved and the record is read back and checked.'],
@@ -3341,8 +3344,8 @@ async function lcSwitch(r) {
 async function loadData() {
   if (isLead() && S.lcRegion === undefined) { let v = ''; try { v = localStorage.getItem('kf_lc_region') || ''; } catch { /* ignore */ } S.lcRegion = v && v !== S.who.region && lcRegions().includes(v) ? v : null; }
   const q = S.year ? '?year=' + S.year : '';
-  if (!S.who || isGuest()) { S.pub = await api('/api/public' + q); S.cmp = publicCompare(S.pub); loadLayout(); return; }
-  loadLayout(); loadTalk();
+  if (!S.who || isGuest()) { S.pub = await api('/api/public' + q); S.cmp = publicCompare(S.pub); loadLayout(); loadField(); return; }
+  loadLayout(); loadTalk(); await loadField();
   const vol = S.who.role === 'volunteer';
   if (!vol) api('/api/assign-info').then((r) => { S.info = r.items || []; }).catch(() => { S.info = S.info || []; }); // for information: helpers, grade differences
   // everything the first screen needs is fetched at the same time, not one after another
@@ -3394,7 +3397,7 @@ async function loadAdmin() {
   const [status, ready] = await Promise.all([api('/api/admin/status'), api('/api/admin/readiness').catch(() => null)]);
   S.recRows = null; S.adm = { status, ready, preview: S.adm?.preview || null };
   const set = (k, path) => api(path).then((v) => { if (!S.adm) return; S.adm[k] = v; if (k === 'rec') S.recRows = null; adminPaint(); }).catch(() => { adminPaint(); });
-  for (const [k, path] of [['leads', '/api/admin/leads'], ['hqUsers', '/api/admin/hq-users'], ['settings', '/api/admin/settings'], ['emailSched', '/api/admin/email-schedule'], ['rec', '/api/admin/recipients'], ['push', '/api/admin/push-status'], ['calsync', '/api/admin/calsync'], ['formjob', '/api/admin/formjob'], ['codes', '/api/admin/codes'], ['roster', '/api/admin/roster'], ['devices', '/api/admin/devices'], ['backups', '/api/admin/backup?list=1'], ['activity', '/api/admin/activity']]) set(k, path);
+  for (const [k, path] of [['leads', '/api/admin/leads'], ['hqUsers', '/api/admin/hq-users'], ['settings', '/api/admin/settings'], ['emailSched', '/api/admin/email-schedule'], ['rec', '/api/admin/recipients'], ['push', '/api/admin/push-status'], ['calsync', '/api/admin/calsync'], ['formjob', '/api/admin/formjob'], ['codes', '/api/admin/codes'], ['roster', '/api/admin/roster'], ['devices', '/api/admin/devices'], ['backups', '/api/admin/backup?list=1'], ['activity', '/api/admin/activity'], ['fw', '/api/admin/field']]) set(k, path);
   api('/api/admin/storage').then((r) => { S.storage = r; adminPaint(); }).catch(() => {});
   api('/api/admin/forms').then((r) => { S.forms = r; adminPaint(); }).catch(() => {});
   api('/api/admin/guests').then((r) => { S.guests = r; adminPaint(); }).catch(() => {});
@@ -3460,7 +3463,7 @@ document.addEventListener('click', async (e) => {
   const a = t.dataset.act;
   try {
     if (a === 'login') { const c = $('#code').value.trim().toUpperCase(); if (!c) return; S.code = c; try { const r = await api('/api/login'); S.who = r.who; store.set('kf_code', c); S.tab = null; await go(); } catch { S.code = null; loginScreen('That code was not recognized.'); } }
-    else if (a === 'logout') { S.lcRegion = undefined; S.bx = null; S.bxOpen = undefined; S.bxSum = null; S.code = null; S.who = null; S.ov = null; S.plan = null; S.draft = null; store.set('kf_code', null); try { localStorage.removeItem('kf_snap'); } catch {} S.tab = null; loginScreen(); }
+    else if (a === 'logout') { S.lcRegion = undefined; S.bx = null; S.bxOpen = undefined; S.bxSum = null; S.code = null; S.who = null; S.ov = null; S.plan = null; S.draft = null; store.set('kf_code', null); try { localStorage.removeItem('kf_snap'); } catch {} S.tab = null; S.field = null; loginScreen(); fwPaint(); }
     else if (a === 'showLogin') loginScreen();
     else if (a === 'tblReset') { const T = S.tbl[t.dataset.id]; if (T) { T.f = {}; T.q = ''; store.set(memKey('t:' + t.dataset.id), null); } render(); }
     else if (a === 'moreMenu') { const m = document.getElementById('msheet'); if (m) m.hidden = !m.hidden; }
@@ -3645,7 +3648,7 @@ document.addEventListener('click', async (e) => {
     else if (a === 'backupNow') { const r = await api('/api/admin/backup', { method: 'POST', body: { full: true } }); S.backupMsg = `Copy stored inside Cloudflare (${Math.round(r.gz_bytes / 1024)} KB).`; await loadAdmin(); render(); }
     else if (a === 'restoreRun') { const r = await api('/api/admin/restore', { method: 'POST', body: { confirm: ($('#restoreConfirm') || {}).value, backup: S.restoreData, states: Boolean(S.restoreData.states) } }); S.backupMsg = 'Restored: ' + Object.entries(r.restored).map(([k, v]) => `${v} ${k}`).join(', '); S.restoreData = null; await loadAdmin(); render(); }
     else if (a === 'koboCheck') { const r = await api('/api/admin/kobo-check'); S.koboWho = r.username ? `The connection signs in to KoBo as "${r.username}". The form belongs to "${r.owner}". ${r.username === r.owner ? 'Same account, so writing approved or on-hold status should work.' : 'Different account: writing status needs edit permission on the form for this account.'}` : 'Could not read the KoBo account.'; render(); }
-    else if (a === 'refreshNow') { t.disabled = true; await api('/api/admin/refresh', { method: 'POST' }); await loadAdmin(); render(); }
+    else if (a === 'refreshNow') { t.disabled = true; const r = await api('/api/admin/refresh', { method: 'POST' }); if (r && r.on_hold) toast('Reading KoBo once. The numbers update in a few minutes.'); await loadField(); await loadAdmin(); render(); }
   } catch (er) { alert(er.message); }
 });
 async function downloadFile(path, name) {

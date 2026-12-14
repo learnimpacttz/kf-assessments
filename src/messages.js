@@ -96,6 +96,27 @@ export async function runDueMessages(env) {
   return out.length ? out : null;
 }
 
+// ---- the field-work switch: scheduled messages wait while on hold ----
+const asHeldJob = (j) => ({ id: 'msg:' + j.id, kind: 'Scheduled message', title: j.subject || j.name, due_at: j.schedule?.at || null, to: [...(j.audience?.roles || []).map((r) => TITLE[r] || r), ...(j.audience?.people || [])].join(', ') });
+export async function waitingJobs(env) { return (await load(env)).jobs.filter((j) => j.status === 'scheduled' || j.status === 'pending').map(asHeldJob); }
+export async function heldJobs(env, now = Date.now()) { return (await load(env)).jobs.filter((j) => j.status === 'scheduled' && j.schedule?.type === 'once' && j.schedule.at && Date.parse(j.schedule.at) <= now && !j.sent_count).map(asHeldJob); }
+export async function settleJobs(env, decisions, who) {
+  const out = [];
+  for (const h of await heldJobs(env)) {
+    const d = await load(env); const job = d.jobs.find((x) => 'msg:' + x.id === h.id); if (!job) continue;
+    if (decisions[h.id] === 'send') { try { await runJob(env, job, { by: who.name }); out.push({ id: h.id, sent: true }); } catch (e) { out.push({ id: h.id, sent: false, error: String(e.message || e).slice(0, 120) }); } }
+    else if (decisions[h.id] === 'drop') { job.status = 'paused'; await kv(env).put(KEY, d); out.push({ id: h.id, dropped: true }); } // kept, not deleted
+  }
+  return out;
+}
+// a repeating message whose time already passed today waits for its next day instead of going out at once
+export async function skipPassedRepeats(env, now = Date.now()) {
+  const d = await load(env); const eat = new Date(now + 3 * 3600e3); const day = eat.toISOString().slice(0, 10), hm = eat.toISOString().slice(11, 16); let n = 0;
+  for (const j of d.jobs) if (j.status === 'scheduled' && j.schedule?.type === 'repeat' && hm >= j.schedule.time && j.last_day !== day) { j.last_day = day; n++; }
+  if (n) await kv(env).put(KEY, d);
+  return n;
+}
+
 function nextRun(j, now = Date.now()) {
   const s = j.schedule || {}; if (j.status !== 'scheduled') return null;
   if (s.type === 'once') return s.at && !j.sent_count ? new Date(Date.parse(s.at) + 3 * 3600e3).toISOString().slice(0, 16).replace('T', ' ') : null;
